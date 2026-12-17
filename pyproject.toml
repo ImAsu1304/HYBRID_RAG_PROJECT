@@ -8,8 +8,21 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "docling",
+    "docling[easyocr]",
+    "fastembed",
+    "langchain",
+    "langchain-core",
+    "langchain-docling",
+    "langchain-google-genai",
+    "langchain-huggingface",
+    "langchain-qdrant",
+    "langchain-text-splitters",
+    "load-dotenv>=0.1.0",
+    "numpy",
+    "opencv-python-headless",
+    "python-dotenv",
     "qdrant-client[fastembed]",
+    "sentence-transformers>=6.3.0",
 ]
 
 [dependency-groups]
