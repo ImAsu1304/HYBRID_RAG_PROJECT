@@ -23,6 +23,7 @@ dependencies = [
     "python-dotenv",
     "qdrant-client[fastembed]",
     "sentence-transformers>=6.3.0",
+    "streamlit>=1.68.0",
 ]
 
 [dependency-groups]
