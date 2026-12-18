@@ -2241,16 +2241,18 @@ with chat_tab:
 
             except Exception as exc:
                 placeholder.empty()
-                answer = "Could not complete this request due to a runtime error."
+                print(f"RUNTIME ERROR: {type(exc).__name__}: {exc}", flush=True)
+                answer = f"Runtime error: `{type(exc).__name__}: {exc}`"
                 meta = {"intent": "error", "trace": None, "sources": [], "provision_notes": []}
-                st.error(f"Error: {exc}")
+                st.error(answer)
 
         st.session_state.messages.append({
             "role": "assistant",
             "content": answer,
             "meta": meta,
         })
-        st.rerun()
+        if meta.get("intent") != "error":
+            st.rerun()
 
 
 # --------------------------------------------------
