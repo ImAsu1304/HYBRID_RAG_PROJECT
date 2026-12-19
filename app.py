@@ -28,7 +28,7 @@ import streamlit as st
 # ==================================================
 
 st.set_page_config(
-    page_title="Model Tenancy Act, 2021",
+    page_title="Tenant–Landlord Query Resolution Assistant",
     page_icon=None,
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -1713,7 +1713,7 @@ st.html(
     f"""
     <header class="masthead">
         <div>
-            <h1 class="masthead-title">Model Tenancy Act, 2021</h1>
+            <h1 class="masthead-title">Tenant–Landlord Query Resolution Assistant</h1>
             <p class="masthead-sub">
                 Grounded statutory assistant covering tenancy agreements, rent, deposits,
                 repairs, eviction grounds, and appeals under MoHUA&rsquo;s model framework.
