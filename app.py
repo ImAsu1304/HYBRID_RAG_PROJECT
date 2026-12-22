@@ -6,6 +6,7 @@ from typing import Dict, List, Literal, Optional, Tuple
 
 from dotenv import load_dotenv
 from langchain.chat_models import init_chat_model
+from langsmith import traceable
 from langchain_core.documents import Document
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import (
@@ -21,7 +22,6 @@ from qdrant_client import QdrantClient
 from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
 from sentence_transformers import CrossEncoder
 import streamlit as st
-
 
 # ==================================================
 # 1. PAGE CONFIGURATION & PATHS
@@ -749,6 +749,21 @@ div.stButton > button:focus-visible {
 }
 
 [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] p:last-child {
+    margin-bottom: 0 !important;
+}
+
+[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] ul,
+[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] ol {
+    margin: 0.45rem 0 0.25rem 1.2rem !important;
+    padding-left: 0.35rem !important;
+}
+
+[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] li {
+    margin-bottom: 0.42rem !important;
+    line-height: 1.56 !important;
+}
+
+[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] li:last-child {
     margin-bottom: 0 !important;
 }
 
@@ -1582,6 +1597,7 @@ def clear_chat() -> None:
 # 5. RESOURCE LOADING (QDRANT, MODELS, ROUTER, CHAIN)
 # ==================================================
 
+
 class QueryRoute(BaseModel):
     intent: Literal["in_scope", "out_of_scope", "greeting"] = Field(
         description="Classify the user message intent."
@@ -1636,48 +1652,58 @@ def load_llm_chains():
     # Do NOT pass deprecated sampling params (temperature/top_p/top_k) for gemini-3.5-flash-lite
     llm = init_chat_model("google_genai:gemini-3.5-flash-lite")
 
-    route_prompt = ChatPromptTemplate.from_messages([
-        (
-            "system",
-            "You are a router and search query optimizer for The Model Tenancy Act, 2021.\n"
-            "- 'greeting': greetings, thanks, or asking what you can do.\n"
-            "- 'in_scope': anything about tenancy, renting, landlords, tenants, leases, "
-            "rent, deposits, repairs, eviction, property managers, Rent Authority/Court/Tribunal, "
-            "or borderline rental/property laws (e.g., stamp duty, lease registration, pets, "
-            "Transfer of Property Act).\n"
-            "- 'out_of_scope': clearly unrelated topics (e.g., coding, Python, math, sports, recipes).\n\n"
-            "If 'in_scope', rewrite the question into a concise keyword-rich search query. "
-            "Expand abbreviations (RA -> Rent Authority, RC -> Rent Court, RT -> Rent Tribunal) "
-            "and keep Section, Chapter, or Schedule references. "
-            "Do NOT include the Act title, invent related Act names, or add unrelated concepts.",
-        ),
-        ("human", "{question}"),
-    ])
+    route_prompt = ChatPromptTemplate.from_messages(
+        [
+            (
+                "system",
+                "You are a router and search query optimizer for The Model Tenancy Act, 2021.\n"
+                "- 'greeting': greetings, thanks, or asking what you can do.\n"
+                "- 'in_scope': anything about tenancy, renting, landlords, tenants, leases, "
+                "rent, deposits, repairs, eviction, property managers, Rent Authority/Court/Tribunal, "
+                "or borderline rental/property laws (e.g., stamp duty, lease registration, pets, "
+                "Transfer of Property Act).\n"
+                "- 'out_of_scope': clearly unrelated topics (e.g., coding, Python, math, sports, recipes).\n\n"
+                "If 'in_scope', rewrite the question into a concise keyword-rich search query. "
+                "Expand abbreviations (RA -> Rent Authority, RC -> Rent Court, RT -> Rent Tribunal) "
+                "and keep Section, Chapter, or Schedule references. "
+                "Do NOT include the Act title, invent related Act names, or add unrelated concepts.",
+            ),
+            ("human", "{question}"),
+        ]
+    )
     route_chain = route_prompt | llm.with_structured_output(QueryRoute)
 
-    answer_prompt = ChatPromptTemplate.from_messages([
-        SystemMessagePromptTemplate.from_template(
-            template=(
-                "You are a helpful legal assistant for The Model Tenancy Act, 2021. "
-                "Answer the user's question strictly using ONLY the provided retrieved context. "
-                "Cite the relevant Section, Chapter, or Schedule references when mentioned in the context. "
-                "If the context only cites another statute in passing (e.g., a specific sub-section), "
-                "state only what this Act cites and note that the rest of that statute is outside the provided context. "
-                "If the answer is not present in the context, respond in one concise, professional sentence stating that "
-                "based on the retrieved provisions, The Model Tenancy Act, 2021 does not contain a specific rule, "
-                "penalty, or provision addressing that matter (naming the specific topic from the user's question). "
-                "Do not substitute a loosely related clause as an answer, and do not hallucinate or use outside knowledge. "
-                "Respond clearly and concisely."
-            )
-        ),
-        HumanMessagePromptTemplate.from_template(
-            template=(
-                "\nUse the following retrieved context and answer the query without hallucination:\n"
-                "context: {context}\n"
-                "question: {question}\n"
-            )
-        ),
-    ])
+    answer_prompt = ChatPromptTemplate.from_messages(
+        [
+            SystemMessagePromptTemplate.from_template(
+                template=(
+                    "You are a helpful legal assistant for The Model Tenancy Act, 2021. "
+                    "Answer the user's question strictly using ONLY the provided retrieved context. "
+                    "Cite the relevant Section, Chapter, or Schedule references when mentioned in the context. "
+                    "If the context only cites another statute in passing (e.g., a specific sub-section), "
+                    "state only what this Act cites and note that the rest of that statute is outside the provided context. "
+                    "If the answer is not present in the context, respond in one concise, professional sentence stating that "
+                    "based on the retrieved provisions, The Model Tenancy Act, 2021 does not contain a specific rule, "
+                    "penalty, or provision addressing that matter (naming the specific topic from the user's question). "
+                    "Do not substitute a loosely related clause as an answer, and do not hallucinate or use outside knowledge. "
+                    "Formatting rules:\n"
+                    "- For simple single-rule answers or refusals, respond in 1–2 concise sentences.\n"
+                    "- Whenever the answer covers multiple grounds, clauses, steps, conditions, or timelines "
+                    "(e.g., (a)–(h)), start with a brief one-sentence lead-in citing the Chapter and Section, "
+                    "then put each item on its own Markdown bullet (`- `)—never inline in one paragraph.\n"
+                    "- Keep original clause labels inside the bullet (e.g., `- **(a)** ...`) so bullets stay clean "
+                    "and avoid Markdown ordered-list glitches."
+                )
+            ),
+            HumanMessagePromptTemplate.from_template(
+                template=(
+                    "\nUse the following retrieved context and answer the query without hallucination:\n"
+                    "context: {context}\n"
+                    "question: {question}\n"
+                )
+            ),
+        ]
+    )
     answer_chain = answer_prompt | llm | StrOutputParser()
     return route_chain, answer_chain
 
@@ -1707,10 +1733,11 @@ else:
 if IMAGE_PATH.exists():
     st.image(str(IMAGE_PATH), width="stretch")
 
-chunk_label = f"{chunk_count} indexed chunks" if chunk_count is not None else "Index offline"
+chunk_label = (
+    f"{chunk_count} indexed chunks" if chunk_count is not None else "Index offline"
+)
 
-st.html(
-    f"""
+st.html(f"""
     <header class="masthead">
         <div>
             <h1 class="masthead-title">Tenant–Landlord Query Resolution Assistant</h1>
@@ -1742,8 +1769,7 @@ st.html(
             <div class="ledger-note">Rent Authority to Rent Court (s. 32); max 3 adjournments (s. 35).</div>
         </div>
     </section>
-    """
-)
+    """)
 
 if init_error:
     st.error(f"Initialization failed: {init_error}")
@@ -1753,6 +1779,7 @@ if init_error:
 # ==================================================
 # 7. RETRIEVAL & ROUTING FUNCTIONS (HYBRID -> MMR -> RERANK)
 # ==================================================
+
 
 def extract_section_numbers(question: str) -> List[str]:
     """Extract explicit Section numbers (single, lists, ranges), ignoring 'sub-section' and unit numbers."""
@@ -1811,6 +1838,7 @@ def detect_tenancy_provisions(query: str) -> List[str]:
     return matched
 
 
+@traceable(name="route_and_rewrite", run_type="chain")
 def route_and_rewrite(question: str) -> QueryRoute:
     try:
         res = route_chain.invoke({"question": question})
@@ -1854,7 +1882,9 @@ def apply_mmr(
         return docs
 
     q_vec = np.array(embeddings.embed_query(query), dtype=np.float32)
-    d_vecs = np.array(embeddings.embed_documents([d.page_content for d in docs]), dtype=np.float32)
+    d_vecs = np.array(
+        embeddings.embed_documents([d.page_content for d in docs]), dtype=np.float32
+    )
 
     sim_to_query = d_vecs @ q_vec
     selected: List[int] = [int(np.argmax(sim_to_query))]
@@ -1865,7 +1895,10 @@ def apply_mmr(
         best_score = -1e9
         for idx in candidates:
             redundancy = max(float(d_vecs[idx] @ d_vecs[s]) for s in selected)
-            mmr_score = lambda_mult * float(sim_to_query[idx]) - (1.0 - lambda_mult) * redundancy
+            mmr_score = (
+                lambda_mult * float(sim_to_query[idx])
+                - (1.0 - lambda_mult) * redundancy
+            )
             if mmr_score > best_score:
                 best_score = mmr_score
                 best_idx = idx
@@ -1891,6 +1924,7 @@ def rerank_docs(
     return scored[:top_n]
 
 
+@traceable(name="advanced_retrieve", run_type="chain")
 def advanced_retrieve(
     question: str,
     rewritten_q: str,
@@ -1907,10 +1941,18 @@ def advanced_retrieve(
         if "model tenancy act" in q_lower or "tenancy act" in q_lower:
             resolved_act = "The Model Tenancy Act, 2021"
 
-    section_nums = explicit_sections if explicit_sections is not None else extract_section_numbers(question)
-    act_filter = build_metadata_filter(question, act_name=resolved_act, section_nums=None)
+    section_nums = (
+        explicit_sections
+        if explicit_sections is not None
+        else extract_section_numbers(question)
+    )
+    act_filter = build_metadata_filter(
+        question, act_name=resolved_act, section_nums=None
+    )
     section_filter = (
-        build_metadata_filter(question, act_name=resolved_act, section_nums=section_nums)
+        build_metadata_filter(
+            question, act_name=resolved_act, section_nums=section_nums
+        )
         if section_nums
         else None
     )
@@ -1924,11 +1966,15 @@ def advanced_retrieve(
 
     eff_anchor_k = min(12, 4 * max(1, len(section_nums)))
     anchored = (
-        vector_store.similarity_search(query=rewritten_q, k=eff_anchor_k, filter=section_filter)
+        vector_store.similarity_search(
+            query=rewritten_q, k=eff_anchor_k, filter=section_filter
+        )
         if section_filter is not None
         else []
     )
-    general = vector_store.similarity_search(query=rewritten_q, k=fetch_k, filter=act_filter)
+    general = vector_store.similarity_search(
+        query=rewritten_q, k=fetch_k, filter=act_filter
+    )
 
     anchored_seen = set()
     unique_anchored: List[Document] = []
@@ -1948,7 +1994,9 @@ def advanced_retrieve(
     if rem == 0:
         selected_backfill: List[Document] = []
     elif len(backfill) > rem:
-        selected_backfill = apply_mmr(question, backfill, k=rem, lambda_mult=lambda_mult)
+        selected_backfill = apply_mmr(
+            question, backfill, k=rem, lambda_mult=lambda_mult
+        )
     else:
         selected_backfill = backfill[:rem]
 
@@ -1990,6 +2038,54 @@ def serialize_scored_docs(scored_docs: List[Tuple[float, Document]]) -> List[dic
         })
     return items
 
+
+@traceable(name="tenancy_rag_turn", run_type="chain")
+def run_rag_turn(question: str) -> Tuple[str, dict]:
+    route = route_and_rewrite(question)
+
+    if route.intent == "greeting":
+        return GREETING_REPLY, {
+            "intent": "greeting",
+            "trace": None,
+            "sources": [],
+            "provision_notes": [],
+        }
+
+    if route.intent == "out_of_scope":
+        return OUT_OF_SCOPE_REPLY, {
+            "intent": "out_of_scope",
+            "trace": None,
+            "sources": [],
+            "provision_notes": [],
+        }
+
+    provision_notes = detect_tenancy_provisions(question)
+    scored_docs, trace = advanced_retrieve(
+        question=question,
+        rewritten_q=route.rewritten_query,
+    )
+
+    if not scored_docs:
+        answer = (
+            "Based on the retrieved provisions, The Model Tenancy Act, 2021 "
+            "does not contain a matching clause for that query."
+        )
+    else:
+        context = format_docs([doc for _, doc in scored_docs])
+        answer = answer_chain.invoke({
+            "context": context,
+            "question": question,
+        })
+
+    meta = {
+        "intent": "in_scope",
+        "trace": trace,
+        "sources": serialize_scored_docs(scored_docs),
+        "provision_notes": provision_notes,
+    }
+    return answer, meta
+
+
 def clean_passage_body(text: str, chapter: str = "", section: str = "") -> str:
     """Strip duplicated leading chapter/section headings that match card metadata."""
     cleaned = text.strip()
@@ -2012,7 +2108,7 @@ def clean_passage_body(text: str, chapter: str = "", section: str = "") -> str:
         pattern = r"^\s*" + r"\s+".join(tokens) + r"(?:\s*[:.\-–—]\s*|\s*\n+|\s+)"
         match = re.match(pattern, cleaned, flags=re.IGNORECASE)
         if match and match.end() < len(cleaned):
-            cleaned = cleaned[match.end():].lstrip()
+            cleaned = cleaned[match.end() :].lstrip()
             break
 
     return cleaned
@@ -2022,7 +2118,9 @@ def render_passage_blocks(items: List[dict], truncate_at: Optional[int] = None) 
     """Render full-width statutory passages without Markdown ordered-list parsing."""
     blocks = []
     for i, src in enumerate(items, start=1):
-        body = clean_passage_body(src["content"], src.get("chapter", ""), src.get("section", ""))
+        body = clean_passage_body(
+            src["content"], src.get("chapter", ""), src.get("section", "")
+        )
         if truncate_at is not None and len(body) > truncate_at:
             body = body[:truncate_at].rstrip() + "..."
 
@@ -2036,14 +2134,15 @@ def render_passage_blocks(items: List[dict], truncate_at: Optional[int] = None) 
             f'<div class="passage-head">'
             f'<div class="passage-head-main">'
             f'<div class="passage-title">[{i}] {html.escape(src["section"])}</div>'
-            f'{chapter_html}'
-            f'</div>'
+            f"{chapter_html}"
+            f"</div>"
             f'<span class="passage-score">rerank {src["score"]:.2f} &middot; {html.escape(src["source_file"])}</span>'
-            f'</div>'
+            f"</div>"
             f'<div class="passage-body">{html.escape(body)}</div>'
-            f'</div>'
+            f"</div>"
         )
     st.html("".join(blocks))
+
 
 def render_assistant_details(meta: dict) -> None:
     """Render deterministic notes, retrieval trace, and source chunks for a turn."""
@@ -2068,8 +2167,7 @@ def render_assistant_details(meta: dict) -> None:
             f"Rerank {trace['final_count']}"
         )
         with st.expander("Pipeline trace"):
-            st.html(
-                f"""
+            st.html(f"""
                 <div class="trace-grid">
                     <div>
                         <div class="trace-item-label">Intent</div>
@@ -2087,8 +2185,7 @@ def render_assistant_details(meta: dict) -> None:
                 <div class="trace-row">Stage flow: <code>{stage_flow}</code></div>
                 <div class="trace-row">Metadata filter: <code>{filter_text}</code></div>
                 <div class="trace-row">Rewritten query: <code>{rewritten_text}</code></div>
-                """
-            )
+                """)
 
     sources = meta.get("sources", [])
     if sources:
@@ -2110,11 +2207,13 @@ SKELETON_HTML = """
 # 8. APPLICATION TABS
 # ==================================================
 
-chat_tab, lookup_tab, overview_tab = st.tabs([
-    "Ask the Act",
-    "Section index",
-    "Statutory overview",
-])
+chat_tab, lookup_tab, overview_tab = st.tabs(
+    [
+        "Ask the Act",
+        "Section index",
+        "Statutory overview",
+    ]
+)
 
 
 # --------------------------------------------------
@@ -2127,7 +2226,7 @@ with chat_tab:
         st.html(
             '<h2 class="workspace-head">Query the statute</h2>'
             '<p class="workspace-lead">Answers are restricted strictly to retrieved provisions of '
-            'The Model Tenancy Act, 2021. Greetings and unrelated prompts skip retrieval.</p>'
+            "The Model Tenancy Act, 2021. Greetings and unrelated prompts skip retrieval.</p>"
         )
     with action_col:
         if st.session_state.messages:
@@ -2150,21 +2249,29 @@ with chat_tab:
         st.caption("Common queries")
         c1, c2 = st.columns(2)
         for idx, q in enumerate(sample_questions):
-            with (c1 if idx % 2 == 0 else c2):
+            with c1 if idx % 2 == 0 else c2:
                 if st.button(q, key=f"sample_{idx}", width="stretch"):
                     st.session_state.pending_question = q
                     st.rerun()
 
     for msg in st.session_state.messages:
         with st.chat_message(msg["role"]):
-            if msg["role"] == "assistant" and msg.get("meta", {}).get("provision_notes"):
-                render_assistant_details({"provision_notes": msg["meta"]["provision_notes"]})
+            if msg["role"] == "assistant" and msg.get("meta", {}).get(
+                "provision_notes"
+            ):
+                render_assistant_details(
+                    {"provision_notes": msg["meta"]["provision_notes"]}
+                )
             st.markdown(msg["content"])
             if msg["role"] == "assistant" and msg.get("meta"):
-                rest_meta = {k: v for k, v in msg["meta"].items() if k != "provision_notes"}
+                rest_meta = {
+                    k: v for k, v in msg["meta"].items() if k != "provision_notes"
+                }
                 render_assistant_details(rest_meta)
 
-    user_query = st.chat_input("Ask about tenancy agreements, deposits, repairs, eviction, or appeals")
+    user_query = st.chat_input(
+        "Ask about tenancy agreements, deposits, repairs, eviction, or appeals"
+    )
 
     if st.session_state.pending_question:
         user_query = st.session_state.pending_question
@@ -2181,61 +2288,18 @@ with chat_tab:
             placeholder.html(SKELETON_HTML)
 
             try:
-                route = route_and_rewrite(user_query)
+                answer, meta = run_rag_turn(user_query)
 
-                if route.intent == "greeting":
-                    answer = GREETING_REPLY
-                    meta = {
-                        "intent": "greeting",
-                        "trace": None,
-                        "sources": [],
-                        "provision_notes": [],
-                    }
+                if meta["intent"] in ("greeting", "out_of_scope"):
                     placeholder.markdown(answer)
-
-                elif route.intent == "out_of_scope":
-                    answer = OUT_OF_SCOPE_REPLY
-                    meta = {
-                        "intent": "out_of_scope",
-                        "trace": None,
-                        "sources": [],
-                        "provision_notes": [],
-                    }
-                    placeholder.markdown(answer)
-
                 else:
-                    provision_notes = detect_tenancy_provisions(user_query)
-                    scored_docs, trace = advanced_retrieve(
-                        question=user_query,
-                        rewritten_q=route.rewritten_query,
-                    )
-
-                    if not scored_docs:
-                        answer = (
-                            "Based on the retrieved provisions, The Model Tenancy Act, 2021 "
-                            "does not contain a matching clause for that query."
-                        )
-                    else:
-                        context = format_docs([doc for _, doc in scored_docs])
-                        answer = answer_chain.invoke({
-                            "context": context,
-                            "question": user_query,
-                        })
-
-                    meta = {
-                        "intent": "in_scope",
-                        "trace": trace,
-                        "sources": serialize_scored_docs(scored_docs),
-                        "provision_notes": provision_notes,
-                    }
-
                     placeholder.empty()
-                    if provision_notes:
-                        render_assistant_details({"provision_notes": provision_notes})
+                    if meta["provision_notes"]:
+                        render_assistant_details({"provision_notes": meta["provision_notes"]})
                     st.markdown(answer)
                     render_assistant_details({
                         "intent": "in_scope",
-                        "trace": trace,
+                        "trace": meta["trace"],
                         "sources": meta["sources"],
                     })
 
@@ -2243,14 +2307,21 @@ with chat_tab:
                 placeholder.empty()
                 print(f"RUNTIME ERROR: {type(exc).__name__}: {exc}", flush=True)
                 answer = f"Runtime error: `{type(exc).__name__}: {exc}`"
-                meta = {"intent": "error", "trace": None, "sources": [], "provision_notes": []}
+                meta = {
+                    "intent": "error",
+                    "trace": None,
+                    "sources": [],
+                    "provision_notes": [],
+                }
                 st.error(answer)
 
-        st.session_state.messages.append({
-            "role": "assistant",
-            "content": answer,
-            "meta": meta,
-        })
+        st.session_state.messages.append(
+            {
+                "role": "assistant",
+                "content": answer,
+                "meta": meta,
+            }
+        )
         if meta.get("intent") != "error":
             st.rerun()
 
@@ -2263,7 +2334,7 @@ with lookup_tab:
     st.html(
         '<h2 class="workspace-head">Section and schedule index</h2>'
         '<p class="workspace-lead">Browse verified summaries and pull the underlying indexed passages '
-        'directly from Qdrant using section-number metadata filtering.</p>'
+        "directly from Qdrant using section-number metadata filtering.</p>"
     )
     st.write("")
 
@@ -2276,15 +2347,13 @@ with lookup_tab:
 
     if selected_item:
         ch_label, summary = TENANCY_SECTION_REFERENCE[selected_item]
-        st.html(
-            f"""
+        st.html(f"""
             <div class="lookup-panel">
                 <div class="lookup-meta">{html.escape(ch_label)}</div>
                 <h3 class="lookup-heading">{html.escape(selected_item)}</h3>
                 <p class="lookup-body">{html.escape(summary)}</p>
             </div>
-            """
-        )
+            """)
 
         if st.button("Retrieve indexed text", key="lookup_fetch_btn", width="content"):
             sec_match = re.match(r"^Section\s+(\d+)$", selected_item)
@@ -2325,7 +2394,7 @@ with overview_tab:
     st.html(
         '<h2 class="workspace-head">Act structure and scope</h2>'
         '<p class="workspace-lead">Key operational rules across the 8 chapters and 2 schedules of '
-        'The Model Tenancy Act, 2021.</p>'
+        "The Model Tenancy Act, 2021.</p>"
     )
     st.write("")
 
@@ -2377,8 +2446,7 @@ with overview_tab:
 # 9. FOOTER
 # ==================================================
 
-st.html(
-    """
+st.html("""
     <footer class="site-footer">
         <div>
             Reference tool for The Model Tenancy Act, 2021 (model framework for State/UT adoption;
@@ -2386,5 +2454,4 @@ st.html(
         </div>
         <div class="site-footer-stack">Streamlit &middot; LangChain &middot; Qdrant &middot; Gemini</div>
     </footer>
-    """
-)
+    """)
